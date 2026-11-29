@@ -1,13 +1,18 @@
 # Changelog
 
-This changelog tracks milestone-level evolution of EdgeNetSwitch, a deterministic
-C++20 runtime for simulating embedded network systems. It focuses on architectural
-intent, operational behavior, and correctness boundaries. Trivial cleanup,
+This changelog tracks milestone-level evolution of EdgeNetSwitch, a C++20 Linux
+networking runtime for simulating embedded network systems. It focuses on
+architectural intent, operational behavior, and correctness boundaries. Trivial cleanup,
 formatting, and incidental documentation changes are intentionally omitted.
+
+Version headings describe engineering milestones; they do not by themselves
+establish a Git tag or a published release. The existing undated convention is
+retained: integration commits and experiment timestamps are not release dates.
 
 ## Evolution Overview
 
 EdgeNetSwitch evolves in clear architectural phases:
+
 - `v1.0.0` through `v1.4.0` establish the deterministic runtime core, lifecycle events, read-only control plane, and stable protocol semantics.
 - `v1.5.0` through `v1.6.0` isolate observability from runtime timing by moving telemetry persistence and export behind bounded asynchronous handoff.
 - `v1.7.0` through `v1.8.1` introduce the packet pipeline first as a synthetic data-plane model, then as controlled real UDP ingress.
@@ -16,18 +21,91 @@ EdgeNetSwitch evolves in clear architectural phases:
 - `v1.8.8` adds deterministic failure injection on top of that lifecycle model, with explicit drop-reason mapping and overload validation.
 - `v1.8.9` closes the replay determinism architecture by validating replayed executions against observable terminal history.
 - `v1.9.0` integrates deterministic switching semantics into the runtime path, connecting control-plane packet injection, MAC learning, forwarding decisions, and MAC table inspection through the existing event architecture.
-- `v1.9.1` adds file descriptor lifecycle management, making Linux resource ownership, descriptor state, and teardown correctness visible through the runtime control plane.
+- The historical `v1.9.1` entry covers topology-demo expansion and the subsequent file descriptor lifecycle work before v1.9.2; its tag/content mismatch is recorded in that entry.
 - `v1.9.2` adds runtime ingress latency instrumentation and compares blocking UDP ingress with non-blocking polling behavior, including idle-poll visibility and sanitizer-enabled validation.
 - `v1.9.3` migrates UDP and control-plane readiness into an `epoll` event loop with handler-based dispatch, bounded UDP draining, and `eventfd` shutdown wakeup.
 - `v1.9.4` makes daemon shutdown signal-aware by recording typed shutdown reasons, distinguishing `SIGINT` from `SIGTERM`, and keeping signal handling inside a minimal `sig_atomic_t` boundary.
 - `v1.9.5` introduces the transport backend layer, routing forwarding decisions through `TransportManager` and per-port `PortBackend` implementations with runtime transmit counters.
-- `v1.9.6` completes the multi-endpoint UDP ingress architecture with endpoint-based configuration, centralized ingress lifecycle ownership, runtime-wide lifecycle identity, and end-to-end forwarding validation.
+- `v1.9.6` completes the multi-endpoint UDP ingress architecture with endpoint-based configuration, centralized ingress lifecycle ownership, shared UDP-ingress lifecycle identity, and end-to-end forwarding validation.
 - `v1.9.7` exposes the Linux UDP receive path through `recvmsg()` flags and ancillary metadata, kernel receive timestamps, receive-queue drop and socket-buffer visibility, kernel-to-userspace timing, explicit truncation, MTU/fragmentation investigation, and bounded ingress under pressure.
 - `v1.9.8` explores the Linux packet path below the UDP socket boundary through AF_PACKET, TAP/TUN, Linux bridge, and receive-scaling experiments while keeping the production runtime architecture unchanged.
+- `v2.0` hardens lifecycle/shutdown, telemetry, synchronization, lifecycle accounting, and operational health, with failure/recovery regressions on the existing packet architecture.
+- `v2.5` validates native ARM64 compilation and Debian ARM64/QEMU deployment with systemd, real UDP forwarding, control access, and file telemetry.
 
 The system evolves from a deterministic simulation core into a correctness-driven runtime with explicit boundaries for concurrency, observability, and network behavior.
 
+## [v2.5] - ARM64 / QEMU / systemd Integration
+
+Deployment validation is documented in the v2.5 development journal. 
+No release date is assigned here; Git tags and release publication status are maintained separately.
+
+### Validated
+
+- Compiled a Linux Release executable natively inside an ARM64 Ubuntu development container and verified its ARM64 ELF format. This was native ARM64 compilation, not validation of a cross-compilation toolchain.
+- Deployed and ran the executable on Debian ARM64 under QEMU with HVF acceleration on an Apple Silicon macOS host.
+- Integrated a systemd service configured for an unprivileged guest user; verified automatic startup after guest reboot, manual service restart, UNIX-domain control access, and `RUNNING` / `HEALTHY` status.
+- Exercised the existing two-endpoint UDP configuration through real guest-loopback ingress, broadcast flooding, MAC learning, known-unicast forwarding, and delivery to independent UDP receivers. Synthetic injection was tested separately; it was not the evidence for UDP reception.
+- Verified real UDP ingress-to-egress delivery while the daemon was managed by systemd. The separate known-unicast forwarding-decision evidence comes from the manual-runtime experiments.
+- Observed `SIGTERM`-controlled shutdown, worker termination, socket cleanup, and no remaining active descriptor records in `FdRegistry`.
+- Observed new file telemetry samples after controlled shutdown and confirmed runtime health after starting the service again. File contents and growth established exporter output independently of the `HEALTHY` response.
+
+### Fixed
+
+- Corrected ownership of the deployed `telemetry.log` after a root-owned file prevented the service account from opening it. This was a deployment-permission correction, not an application-code change.
+
+### Engineering Notes
+
+- The unit defines `Restart=on-failure`; automatic crash recovery was not experimentally validated. Shutdown observations do not establish a time bound under every load or I/O condition, and buffered append/flush output does not establish `fsync()`-level or power-loss durability.
+- This milestone validates UDP-backed switching simulation with MAC fields in a textual packet format. TAP, AF_PACKET, Linux bridge experiments, and physical Ethernet forwarding were not integrated into this deployment.
+- The validated guest is Debian ARM64. Custom Yocto image generation, BitBake recipes, and complete Yocto deployment remain v3.0 work. A complete clean-machine Quickstart run remains unverified.
+
+See the [v2.5 development journal](docs/development/v2.5-arm64-qemu-systemd-integration.md)
+for experiment evidence and limits, and the [ARM64/QEMU Quickstart](docs/guides/arm64-qemu-quickstart.md)
+for deployment and validation procedures.
+
+## [v2.0] - Runtime Maturity
+
+Integrated into `main` at `c44a320`, following runtime fixes, regression coverage,
+and development/release documentation. No v2.0 Git tag was present in the audited
+checkout; this entry records completed implementation without assigning a release date.
+
+### Added
+
+- Added `OperationalHealth` separately from lifecycle `RuntimeState`, exposing `Healthy`, `Degraded`, `Overloaded`, and `ShuttingDown` through runtime snapshots and status commands.
+- Added packet queue depth, capacity, high-water mark, and forwarding-decision counters so current pressure and switching decisions can be inspected independently of terminal packet outcomes.
+
+### Changed
+
+- Made packet and telemetry shutdown explicitly close admission, drain accepted/retained work, and join owning workers, with destructor cleanup as a fallback. Daemon teardown quiesces ingress/control producers while keeping observers alive through packet drain.
+- Hardened the existing bounded asynchronous telemetry pipeline's admission and shutdown contracts while retaining the v1.6.0 drop-oldest policy and dropped-sample accounting.
+- Compressed completed lifecycle history into merged ranges instead of permanently retaining one entry per completed packet under normal monotonic lifecycle generation.
+
+### Fixed
+
+- Synchronized worker stop transitions with condition-variable wait predicates to prevent lost shutdown wakeups; closed control admission during teardown and preserved epoll stop requests made before `run()`.
+- Synchronized MAC-table access and transport-counter snapshots for control readers.
+- Unified lifecycle generation across UDP and synthetic control ingress. Replaced aggregate subtraction with active-ID pending tracking so pre-ingress drops, reused packet IDs, duplicate terminals, and terminal-before-ingress callbacks do not corrupt another lifecycle's accounting.
+- Preserved distinct serialized drop reasons, corrected packet-stats text separators, and attributed transport results to the requested egress port even when a backend returned another port ID.
+- Populated heartbeat silence consistently and evaluated health before refreshing the next heartbeat, preventing a delayed tick from masking a timeout. Overload health now reflects new overflow or current saturation rather than remaining set after a historical drop.
+- Rejected newly entering packet callbacks before failure injection after processor stop, preventing new injected terminal events from a stopped processor.
+
+### Validated
+
+- The release document records 22/22 Linux CTest targets passing; the development record reports 22/22 in the final AddressSanitizer/UndefinedBehaviorSanitizer runs.
+- Extended lifecycle, queue-pressure, control-admission, accounting, health, and exporter-isolation coverage; verified later work still completes after exporter exceptions, injected packet failures, and fake transport failure statuses. Existing failure-injection and replay tests remained part of regression validation.
+
+### Engineering Notes
+
+- Producer quiescence remains required: `PacketProcessor::stop()` is not a global barrier for already-running bus callbacks. Range compression is not a fixed memory bound for indefinitely sparse lifecycle IDs.
+- Transport recovery tests use fake backend statuses, not real OS failure/recovery of the same backend. The executed regressions and sanitizer runs do not prove every concurrency interleaving or universal shutdown timing.
+
+See the [v2.0 release document](docs/releases/v2.0-runtime-maturity.md) for runtime
+contracts and the [v2.0 development record](docs/development/v2.0-runtime-maturity.md)
+for rationale, regression evidence, and remaining boundaries.
+
 ## [v1.9.8] - Linux Packet Path Exploration
+
+Tagged experimental milestone (`v1.9.8`); the tools and observations remain separate from daemon integration.
 
 ### Added
 - Added an isolated AF_PACKET observer for comparing `SOCK_RAW` and `SOCK_DGRAM` packet representations.
@@ -49,6 +127,8 @@ The system evolves from a deterministic simulation core into a correctness-drive
 - The recorded AF_PACKET observer output directly proves MAC visibility, IPv4 EtherType, UDP protocol identification, and frame length; UDP header fields and payload extraction are supported by the frame-size calculation, `tcpdump`, and normal UDP receiver observations rather than separate observer output.
 - AF_PACKET remains part of the Linux kernel networking stack and is not treated as a kernel-bypass mechanism.
 - The devcontainer/veth environment exposes configuration surfaces but does not validate real multi-queue hardware RSS or multi-core receive performance.
+
+See the [Linux packet path exploration record](docs/development/v1.9.8-linux-packet-path-exploration.md) for detailed evidence.
 
 ## [v1.9.7] - Kernel Packet Path Visibility
 
@@ -90,13 +170,15 @@ The system evolves from a deterministic simulation core into a correctness-drive
 - The 256-datagram limit is bounded ingress draining through a per-dispatch receive budget, not network traffic pacing.
 - Under the recorded burst pressure, receive-queue drops became visible and the measured kernel-to-userspace receive interval increased. The pressure and two-endpoint experiments did not reveal a need for a new ingress architecture change.
 
+See the [kernel packet path visibility record](docs/development/1.9.7-kernel-packet-path-visibility.md) for detailed evidence.
+
 ## [v1.9.6] - Multi-Endpoint UDP Ingress Architecture
 
 ### Added
 - Added endpoint-based UDP configuration. Each logical switch port now has an independent `listen` endpoint for ingress and `peer` endpoint for egress.
 - Added `IngressManager` as the owner of configured ingress endpoint lifecycles.
 - Added support for multiple ingress endpoint pairs, with one `UdpReceiver` and one `UdpReadyHandler` per configured endpoint.
-- Added one runtime-owned `LifecycleIdGenerator` shared by every UDP ingress endpoint, keeping lifecycle IDs globally unique across the runtime.
+- Added one runtime-owned `LifecycleIdGenerator` shared by every UDP ingress endpoint, keeping lifecycle IDs unique across configured UDP receivers. Control-plane synthetic IDs were unified with this generator in v2.0.
 - Added source and destination MAC parsing to `PacketParser` for the UDP packet wire format.
 - Added `UdpPortBackend` wire serialization for packet ID, source MAC, destination MAC, and payload.
 
@@ -105,6 +187,7 @@ The system evolves from a deterministic simulation core into a correctness-drive
 - `UdpReceiver` now receives its logical switch-port assignment from endpoint configuration and records that port on accepted packets.
 - Runtime startup now creates and registers one `UdpPortBackend` per configured logical switch port using the endpoint's peer address.
 - UDP transport now preserves packet identity and MAC-address context across the egress wire format so a receiving runtime can parse the same switching metadata.
+- Removed the temporary receiver-side UDP echo path; egress now belongs to the forwarding/transport pipeline.
 
 ### Validated
 - Validated unknown-unicast flooding to every active egress port except the ingress port.
@@ -116,8 +199,10 @@ The system evolves from a deterministic simulation core into a correctness-drive
 
 ### Engineering Notes
 - `IngressManager` owns endpoint lifetimes but does not replace the packet path; receivers continue to publish accepted packets through `MessagingBus`.
-- Packet ID remains wire-visible packet identity. `lifecycle_id` remains runtime-owned execution identity and is assigned from the shared generator when a packet enters the runtime.
+- Packet ID remains wire-visible packet identity. `lifecycle_id` remains runtime-owned execution identity and is assigned from the shared generator when a UDP packet enters the runtime.
 - Endpoint configuration keeps ingress and egress concerns explicit: `listen` selects the local receive socket, while `peer` selects the remote address used by `UdpPortBackend`.
+
+See the [multi-endpoint UDP development record](docs/development/multi-endpoint-udp-ingress.md) for detailed evidence.
 
 ## [v1.9.5] - Transport Backend Integration
 
@@ -148,14 +233,16 @@ The system evolves from a deterministic simulation core into a correctness-drive
 - `UdpPortBackend` owns its UDP socket with RAII semantics and returns explicit `TransmitResult` status values instead of hiding native send failures.
 - Transport observability follows the existing control-plane model; `transport-stats` is a read-only runtime view and does not bypass normal packet or forwarding paths.
 
+See the [transport backend development record](docs/development/v1.9.5-transport-backend.md) for detailed evidence.
+
 ## [v1.9.4] - Signal-Aware Runtime Shutdown
 
 ### Added
 - Added `ShutdownReason` as the typed runtime model for shutdown origin.
 - Added `ShutdownRequest` as the request/query abstraction for shutdown state.
-- Added shutdown reason string conversion support through `ShutdownReason::toString`.
+- Added shutdown reason string conversion support through `toString(ShutdownReason)`.
 - Added shutdown reason visibility in runtime logs.
-- Added the v1.9.4 investigation document: `docs/investigations/v1.9.4-signal-runtime-investigation.md`.
+- Added the [v1.9.4 signal shutdown investigation](docs/investigations/v1.9.4-signal-runtime-investigation.md).
 
 ### Changed
 - Replaced legacy global stop-flag usage in the daemon loop with `ShutdownRequest`.
@@ -165,7 +252,7 @@ The system evolves from a deterministic simulation core into a correctness-drive
 - Differentiated `SIGINT` shutdown as `SignalInterrupt` and `SIGTERM` shutdown as `SignalTerminate`.
 
 ### Validated
-- Validated deterministic shutdown behavior through the existing daemon shutdown path.
+- Observed controlled shutdown through the existing daemon shutdown path in the recorded signal experiments.
 - Validated the `SIGINT` shutdown path with `Ctrl+C` and confirmed `SignalInterrupt` logging.
 - Validated the `SIGTERM` shutdown path with `kill -TERM <pid>` and confirmed `SignalTerminate` logging.
 
@@ -196,6 +283,8 @@ The system evolves from a deterministic simulation core into a correctness-drive
 - Confirmed that blocking `recvfrom()`, non-blocking polling, and epoll readiness landed in the same throughput class when measured under equivalent `warn` logging conditions.
 - Kept epoll as the preferred runtime architecture even though blocking `recvfrom()` was slightly faster in the single-socket burst benchmark, because epoll removes idle polling, supports coordinated multi-descriptor readiness, and integrates deterministic shutdown wakeup.
 
+See the [epoll runtime investigation](docs/investigations/v1.9.3-epoll-runtime-investigation.md) for detailed evidence.
+
 ## [v1.9.2] - Blocking vs Non-Blocking Runtime Analysis
 
 ### Added
@@ -224,9 +313,17 @@ The system evolves from a deterministic simulation core into a correctness-drive
 - The release establishes the baseline needed before readiness-based ingress work such as `epoll`.
 - Lifecycle correctness remained the primary boundary: duplicate terminal events stayed zero, parse failures remained explicit, and accounting behavior stayed observable under load.
 
+See the [blocking/non-blocking investigation](docs/investigations/v1.9.2-blocking-vs-nonblocking-runtime.md) for detailed evidence.
+
 ## [v1.9.1] - File Descriptor Lifecycle Management
 
+The historical heading is retained, but the existing `v1.9.1` tag points to
+`3eebded` (topology-demo expansion), before the FD work in `c4c144d` through
+`acb2e37`. The FD changes below describe the intervening development before
+v1.9.2, not the contents of that tag.
+
 ### Added
+- Added the five-port synthetic `send-packet:topology-demo` scenario and packet/lifecycle completion logging at the tagged topology-demo commit.
 - Added a move-only `FileDescriptor` ownership model for POSIX file descriptors used by runtime I/O paths.
 - Added `FdRegistry` as the runtime descriptor inventory for tracking descriptor state and descriptor type.
 - Added runtime-visible descriptor states for active, closed, and released descriptors.
@@ -301,7 +398,7 @@ The system evolves from a deterministic simulation core into a correctness-drive
 - Verified replay convergence across processed packets, validation drops, injected drops, and lifecycle-preserving terminal events.
 
 ### Engineering Notes
-- Replay correctness is proven by comparing observable terminal histories, not by trusting the replay input stream alone.
+- Replay correctness is validated in tests by comparing observable terminal histories regenerated from recorded ingress and the deterministic failure policy.
 - The ingress-only replay model keeps recorded data narrow and requires the runtime to reproduce its own outcomes during validation.
 - Lifecycle-keyed failure rules make fault replay stable even when payload packet IDs are duplicated or externally controlled.
 - This release completes the replay-verifiable deterministic runtime contract established by lifecycle-based accounting and deterministic failure injection.
@@ -353,7 +450,7 @@ The system evolves from a deterministic simulation core into a correctness-drive
 ### Changed
 - Reclassified `packet.id` as payload identity supplied by traffic, not as a runtime accounting key.
 - Updated `PacketStats` to enforce lifecycle correctness using runtime-assigned identifiers.
-- Defined packet accounting invariants:
+- Defined the original aggregate packet accounting model:
   - `terminal_events == processed_packets + total_drops`
   - `ingress_packets == terminal_events + pending_terminal_events`
 
@@ -366,6 +463,7 @@ The system evolves from a deterministic simulation core into a correctness-drive
 - The design separates transport payload semantics from runtime ownership, which is required for replay, retry, malformed input, and sender-controlled IDs.
 - The result is a stronger correctness boundary for asynchronous packet processing: every lifecycle is either terminal or explicitly pending.
 - This establishes a correctness contract independent of transport-level behavior.
+- The original `ingress_packets == terminal_events + pending_terminal_events` equation assumed every terminal followed `PacketRx`. v2.0 corrected that assumption for pre-ingress drops by tracking active lifecycle IDs.
 
 ## [v1.8.5] - Stabilizing Asynchronous Runtime Semantics
 
@@ -530,7 +628,7 @@ The system evolves from a deterministic simulation core into a correctness-drive
 - The design favors deterministic tick execution over lossless telemetry export, which is the correct tradeoff for a runtime simulator.
 - Queue pressure is surfaced explicitly so dropped telemetry samples are observable rather than hidden.
 
-## [v1.5.0] - Durable Telemetry as an Operational Trail
+## [v1.5.0] - Persistent Telemetry as an Operational Trail
 
 ### Added
 - Added `FileTelemetryExporter` for persistent telemetry output to `telemetry.log`.
@@ -542,7 +640,7 @@ The system evolves from a deterministic simulation core into a correctness-drive
 - Integrated file export into `TelemetryExportManager` alongside stdout and in-memory exporters.
 
 ### Engineering Notes
-- Persistent telemetry provides a replayable operational trail without changing runtime state.
+- Persistent telemetry provides an inspectable operational trail across daemon restarts without changing runtime state. Buffered append output and destructor flush/close do not establish crash or power-loss durability.
 - This release intentionally kept the export path simple; moving export work off the runtime path was deferred to v1.6 once persistence semantics were established.
 
 ## [v1.4.0] - Stable Error Semantics for Control Protocols
@@ -635,3 +733,5 @@ The system evolves from a deterministic simulation core into a correctness-drive
 
 - This changelog focuses on architectural milestones, system behavior, and engineering tradeoffs rather than commit-level detail.
 - Full commit-level history, including intermediate and experimental changes, is maintained in Git.
+- Historical version spelling is preserved. Git contains both `v1.7` and `v1.7.0` at different commits in the same packet-pipeline development sequence; this document retains its existing `v1.7.0` entry. No v1.8.6 milestone was established by the audited tags, commit messages, or development documents.
+- CLI application-version and control-protocol metadata are independent of these project milestones. This changelog does not redefine or synchronize those fields.
