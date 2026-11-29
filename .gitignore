@@ -1,6 +1,7 @@
 # Build outputs
 build/
 build-asan/
+/build-arm64-release/
 out/
 *.o
 *.a
