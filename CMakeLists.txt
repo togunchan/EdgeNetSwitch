@@ -257,14 +257,15 @@ endif()
 # -------------------------------------------------------
 # Catch2 Submodule
 # -------------------------------------------------------
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/Catch2/CMakeLists.txt")
-    message(STATUS "Using Catch2 submodule")
-    set(CATCH_BUILD_TESTING OFF CACHE BOOL "" FORCE)
-    add_subdirectory(third_party/Catch2)
-else()
-    message(FATAL_ERROR "Catch2 submodule not found! Run: git submodule update --init --recursive")
+if(BUILD_TESTING)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/Catch2/CMakeLists.txt")
+        message(STATUS "Using Catch2 submodule")
+        set(CATCH_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+        add_subdirectory(third_party/Catch2)
+    else()
+        message(FATAL_ERROR "Catch2 submodule not found! Run: git submodule update --init --recursive")
+    endif()
 endif()
-
 # -------------------------------------------------------
 # nlohmann_json Submodule
 # -------------------------------------------------------
@@ -818,3 +819,13 @@ if(BUILD_TESTING)
     add_test(NAME ControlTests COMMAND ControlTests)
 
 endif()
+
+# -------------------------------------------------------
+# Installation Rules
+# -------------------------------------------------------
+include(GNUInstallDirs)
+
+install(
+    TARGETS EdgeNetSwitchDaemon
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+)
