@@ -1,0 +1,14 @@
+[Unit]
+Description=EdgeNetSwitch Daemon
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/var/lib/edgenetswitch
+ExecStart=/usr/bin/EdgeNetSwitchDaemon
+Restart=on-failure
+RestartSec=2s
+KillSignal=SIGTERM
+
+[Install]
+WantedBy=multi-user.target
