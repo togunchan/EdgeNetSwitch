@@ -219,7 +219,7 @@ echo "1.2|transport-stats:json" | nc -U /tmp/edgenetswitch.sock
 
 ## Project Status and Roadmap
 
-The [changelog](CHANGELOG.md) covers the runtime and Debian deployment milestones through v2.5. With v3.0, the application, service and custom image run together in QEMU. The custom kernel modules and device interfaces described in the [architecture overview](docs/architecture/overview.md) remain design goals outside this deployment.
+The [changelog](CHANGELOG.md) covers runtime development, Debian ARM64 deployment and v3.0 Yocto image integration. The custom kernel modules and device interfaces described in the [architecture overview](docs/architecture/overview.md) remain design goals outside this deployment.
 
 ## Contributing
 
