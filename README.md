@@ -2,67 +2,50 @@
 
 ![C++20](https://img.shields.io/badge/C%2B%2B-20-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
-![Version](https://img.shields.io/badge/version-v2.5-orange)
+![Version](https://img.shields.io/badge/version-v3.0-orange)
 ![Platform](https://img.shields.io/badge/platform-Linux-lightgrey)
 
-> Debugging embedded network systems after hardware integration is too late.  
-> EdgeNetSwitch is an industrial-style C++20 Linux networking runtime for embedded systems simulation and validation before hardware exists.
+> EdgeNetSwitch is a C++20 embedded Linux networking platform for testing packet forwarding, service lifecycle and telemetry before physical hardware is available.
 
-## Problem
+**v3.0 — Yocto Layer Integration is complete.** BitBake builds a custom ARM64 Linux image with EdgeNetSwitch installed. When the image boots in QEMU, systemd starts the daemon automatically.
 
-Embedded networking systems are often debugged too late: after hardware is available, after kernel integration has started, and after concurrency bugs are already mixed with driver, BSP, and timing behavior.
+A packet can complete processing even when transmission fails. EdgeNetSwitch exposes ingress, forwarding decisions, processing outcomes and transport counters separately so you can locate the failure from the guest console.
 
-That makes packet loss, shutdown races, observability gaps, and lifecycle accounting errors difficult to reproduce. The core runtime needs to be designed and validated before it is buried under platform-specific complexity.
+## Build and Deployment
 
-## Solution
-
-EdgeNetSwitch models a small network runtime in C++20. UDP traffic enters through configured ingress endpoints, packets move through a synchronous event bus and bounded worker handoffs, switching decisions are computed in-process, and runtime state is inspected through a UNIX-socket control plane.
-
-The runtime keeps concurrency, resource ownership, overload behavior, telemetry, replay, failure injection, and shutdown sequencing explicit so they can be tested before hardware or kernel integration hides the failure modes.
-
-The system enables early validation of:
-
-- how packets enter, move through, and complete inside the daemon
-- where concurrency, ownership, and bounded handoff boundaries sit
-- how overload, descriptor lifecycle, and shutdown behavior are reported
-- whether replay, failure-injection, and switching scenarios produce expected outcomes
-- what telemetry and control-plane views expose while the runtime is active
-
-## Key Engineering Highlights
-
-- C++20 runtime ownership: RAII descriptors, explicit worker shutdown, admission closure, controlled drain/join, and a lost-wakeup-safe condition-variable protocol.
-- Multi-endpoint UDP ingress: `IngressManager` owns endpoints mapping logical ports to independent listen/peer addresses; readiness dispatch drains at most 256 datagrams.
-- Linux receive observability: `recvmsg()`, `SO_TIMESTAMPNS` / `SCM_TIMESTAMPNS`, `SO_RXQ_OVFL`, receive timing, and socket-buffer snapshots; `MSG_TRUNC` becomes `DatagramTruncated` before parsing.
-- Explicit concurrency boundaries: synchronous `MessagingBus` callbacks and bounded packet admission with classified `QueueOverflow` drops.
-- Bounded asynchronous telemetry: drop-oldest eviction, `dropped_count`, per-exporter exception isolation, and deterministic shutdown drain.
-- Lifecycle identity and accounting: shared `LifecycleIdGenerator` for UDP/control traffic, separate `Packet::id` and `lifecycle_id`, active lifecycle tracking, duplicate terminal detection, and completed-range compression.
-- Replay and deterministic failure injection: recorded outcomes, loss, delay, and rejection scenarios can be reproduced and checked.
-- Learning-switch forwarding: MAC learning, aging, flooding, and known-unicast decisions feed `TransportManager` and `PortBackend`; `ForwardingDecisionMade` precedes terminal processing.
-- Operational visibility: packet queue depth/capacity/high-water mark, rates, latency, distinct drop reasons, forwarding counters, requested-port egress attribution, and heartbeat silence.
-- Operational health: `Healthy`, `Degraded`, `Overloaded`, and `ShuttingDown` describe operating condition separately from lifecycle `RuntimeState`.
-- Graceful degradation: regressions verify continued processing after localized packet/transport failures, exporter-worker survival, and rejected post-stop processor admission.
-- Linux readiness and shutdown: `epoll` handles UDP/control I/O, `eventfd` wakes shutdown, stop-before-run is safe, and `SIGINT` / `SIGTERM` retain distinct shutdown reasons.
-- UNIX-domain control plane: synchronized snapshots, config, health, packet/descriptor/MAC-table state, and deterministic packet injection.
-
-Completed ranges compress the normal monotonic lifecycle model; arbitrary indefinitely sparse IDs can still grow retained ranges. Teardown quiesces ingress/control producers before `PacketProcessor::stop()`, which is not a global callback synchronization barrier.
-
-## v2.0 — Runtime Maturity
-
-v2.0 matures the existing packet architecture through deterministic lifecycle/shutdown, safe concurrency boundaries, bounded asynchronous telemetry, correct lifecycle accounting, operational visibility/health, and graceful-degradation and recovery validation. The development record and release document linked below describe its engineering history and runtime contracts.
-
-## v2.5 — ARM64 / QEMU / systemd Integration
-
-v2.5 completes the recorded deployment validation on **Debian ARM64 under QEMU**, using HVF acceleration on an Apple Silicon macOS host. The Release executable was **compiled natively in an ARM64 Ubuntu Linux development container**, not cross-compiled from another architecture.
-
-Validated in this environment:
-
-- systemd service integration, automatic startup after guest reboot, manual service restart, and UNIX-domain control queries reporting `RUNNING` / `HEALTHY`.
-- Real Linux UDP ingress and egress over guest loopback, broadcast flooding, MAC learning, and known-unicast forwarding to independent UDP receivers.
-- Persistent file telemetry after correcting log-file ownership, with new samples present after controlled shutdown; `SIGTERM` handling, worker shutdown, and socket cleanup.
-
-These results cover the recorded experiments, not a complete clean-machine run of the Quickstart. Custom Yocto images and BitBake integration remain future v3.0 work. The Quickstart and development journal below separate deployment instructions from experimental evidence and its limits.
+| Goal | Workflow | Start here |
+| --- | --- | --- |
+| Develop and test the runtime | Build with CMake and run CTest on Linux, directly or in the Ubuntu Dev Container. | [Native Linux development](#native-linux-development) |
+| Deploy the application to an existing ARM64 system | Build natively in ARM64 Ubuntu and install the binary, configuration and service on Debian ARM64 under QEMU. | [ARM64/QEMU Quickstart](docs/guides/arm64-qemu-quickstart.md) |
+| Build a custom ARM64 image | Use Yocto 6.0 and BitBake to generate the kernel and root filesystem, then boot `qemuarm64` with `runqemu`. | [Yocto/QEMU Quickstart](docs/guides/yocto-qemu-quickstart.md) |
 
 ## Architecture Overview
+
+### From Yocto metadata to a running service
+
+The [`meta-edgenetswitch` layer](yocto/meta-edgenetswitch/) supplies two deployment recipes. The [application recipe](yocto/meta-edgenetswitch/recipes-edgenetswitch/edgenetswitch/edgenetswitch_3.0.bb) packages the Release executable, JSON configuration and [systemd unit](yocto/meta-edgenetswitch/recipes-edgenetswitch/edgenetswitch/files/edgenetswitch.service) as an IPK. The [image recipe](yocto/meta-edgenetswitch/recipes-core/images/edgenetswitch-image.bb) extends `core-image-minimal` with that package and `iproute2`.
+
+```mermaid
+flowchart TB
+    subgraph Build["Yocto 6.0 / BitBake"]
+        App["edgenetswitch"] -->|IPK| Image["edgenetswitch-image"]
+    end
+    subgraph Guest["ARM64 QEMU guest"]
+        Kernel["Linux kernel"] -->|mounts| Root["EXT4 root filesystem"]
+        Kernel -->|starts| Init["systemd"]
+        Init -->|edgenetswitch.service| Daemon["EdgeNetSwitchDaemon"]
+        CLI["CLI client"] <-->|UNIX socket| Daemon
+        Daemon --> Logs["Telemetry and application logs"]
+    end
+    Image --> Kernel
+    Image --> Root
+```
+
+The service runs `/usr/bin/EdgeNetSwitchDaemon` in `/var/lib/edgenetswitch`. A `config` symlink resolves the daemon's relative configuration path to `/etc/edgenetswitch/edgenetswitch.json`. With a command argument, the same executable acts as a CLI client over `/tmp/edgenetswitch.sock`.
+
+### Runtime data flow
+
+The data plane models a learning switch in user space. MAC addresses are fields in a textual UDP payload. The daemon performs no kernel-space Ethernet switching. The control plane uses a separate UNIX socket for inspection and synthetic packet injection.
 
 ```mermaid
 flowchart LR
@@ -72,7 +55,7 @@ flowchart LR
 
     subgraph Coordination["Runtime Coordination"]
         IngressManager["IngressManager"]
-        IngressEndpoints["UdpReceiver / UdpReadyHandler endpoints"]
+        IngressEndpoints["UdpReceiver / UdpReadyHandler"]
         Bus["MessagingBus"]
     end
 
@@ -88,7 +71,7 @@ flowchart LR
     end
 
     subgraph Observability["Observability"]
-        RuntimeObservability["Runtime Observability"]
+        RuntimeObservability["PacketStats / HealthMonitor / Telemetry"]
     end
 
     UdpEndpoints --> IngressEndpoints
@@ -96,23 +79,113 @@ flowchart LR
     IngressEndpoints --> Bus
     Bus --> PacketProcessor
     PacketProcessor --> SwitchForwardingEngine
-    SwitchForwardingEngine --> TransportManager
+    SwitchForwardingEngine -. decision .-> PacketProcessor
+    PacketProcessor --> TransportManager
     TransportManager --> PortBackend
     PortBackend --> UdpPeers
     Bus -. runtime events .-> RuntimeObservability
 ```
 
-`IngressManager` owns one `UdpReceiver` / `UdpReadyHandler` pair per configured endpoint. Runtime Observability combines `PacketStats`, `HealthMonitor`, and asynchronous `TelemetryExportManager` exports. Detailed component and lifecycle contracts are in [docs/](docs/).
+`IngressManager` owns one receiver and readiness handler per endpoint. `PacketProcessor` asks the forwarding engine for a decision, dispatches each selected egress port through `TransportManager` and publishes `ForwardingDecisionMade` before `PacketProcessed`.
 
-## Transport Layer
+## Key Engineering Highlights
 
-The transport layer connects switching decisions to outbound packet I/O.
+- **Deterministic dispatch.** `MessagingBus` invokes subscribers synchronously in registration order. Packet processing and telemetry export each own a bounded queue and worker. Replay tests compare ordered terminal outcomes under deterministic failure injection.
+- **Linux I/O.** `epoll` handles UDP and control readiness. Each UDP drain handles at most 256 datagrams. `recvmsg()` exposes kernel timestamps (`SCM_TIMESTAMPNS`), receive queue overflow (`SO_RXQ_OVFL`) and truncation (`MSG_TRUNC`) before parsing.
+- **Packet accounting.** UDP and synthetic ingress share a `LifecycleIdGenerator`. A sender can reuse `Packet::id` while the runtime tracks each packet by `lifecycle_id`. Counters distinguish queue overflow, other drops, duplicate terminal events and pending work. Completed ID ranges compress consecutive IDs but can grow with sparse IDs.
+- **Switching.** The switch learns source MACs, floods broadcasts and unknown destinations, and forwards known unicasts to active ports. Tests invoke `MacTable::ageOut` explicitly. The daemon does not schedule periodic aging.
+- **Observability.** Runtime snapshots distinguish lifecycle state from operational health (`HEALTHY`, `DEGRADED`, `OVERLOADED`, `SHUTTING_DOWN`). They report heartbeat silence, rates, latency and queue pressure. On overflow, telemetry drops the oldest sample and increments its drop counter.
+- **Failure recovery.** Regression tests check continued forwarding after a failed transmit, isolation of exporter exceptions and rejection of packets after processor shutdown.
+- **Controlled shutdown.** `SIGINT` and `SIGTERM` preserve distinct shutdown reasons. The daemon closes control admission, wakes `epoll` through `eventfd`, joins the I/O thread and stops UDP ingress before draining the packet and telemetry workers. RAII manages descriptor lifetime. `PacketProcessor::stop()` alone does not synchronize all in-flight bus callbacks.
 
-`PortBackend` returns a `TransmitResult` with status `Success`, `BackendUnavailable`, `PortDown`, `InvalidPacket`, or `SendFailed`. `VirtualPortBackend` simulates transmission; `UdpPortBackend` serializes packets into the textual UDP format and sends them to configured IPv4 peers using an RAII `FileDescriptor`, optionally tracked in `FdRegistry`.
+### Transport Layer
 
-`TransportManager` owns registered backends and is authoritative for requested egress-port attribution, including when a backend returns an incorrect port ID. Transport counters expose successful packets/bytes, failed attempts, unavailable backends, down ports, and invalid packets through synchronized value snapshots.
+`TransportManager` owns per-port backends and attributes attempts to the requested port. `VirtualPortBackend` simulates transmission. `UdpPortBackend` serializes the packet and sends it to the configured IPv4 peer. Results distinguish `Success`, `BackendUnavailable`, `PortDown`, `InvalidPacket` and `SendFailed`.
 
-Transport failure does not automatically generate `PacketDropped`; the lifecycle can still complete with `PacketProcessed`. Likewise, `ForwardingAction::Drop != PacketDropped`: forwarding decisions and terminal lifecycle outcomes are counted separately.
+Forwarding decisions, packet completion and transmission are counted separately. A forwarding decision of `Drop` can still lead to `PacketProcessed`. `PacketDropped` is a separate terminal event. Compare `packet-stats` with `transport-stats` when diagnosing loss.
+
+## Validation and Testing
+
+### v3.0 — ARM64 Yocto image
+
+The [v3.0 validation record](docs/development/v3.0-yocto-integration.md) covers a Yocto 6.0 Wrynose build in an ARM64 Ubuntu 24.04 Dev Container on Apple Silicon macOS.
+
+| Check | Observed result |
+| --- | --- |
+| Image and boot | BitBake generated the ARM64 kernel and compressed EXT4 root filesystem. QEMU booted Linux `6.18.24-yocto-standard` with systemd. |
+| Startup and control | The enabled service started automatically on the first and second boots. The CLI reported `RUNNING` and `HEALTHY`. |
+| UDP forwarding | One UDP datagram sent through QEMU port forwarding with a broadcast destination MAC produced one ingress event, one processed packet, one flood decision and one successful backend send. No drops or send failures were reported. Destination-peer receipt was not independently checked. |
+| Telemetry | The daemon exported samples to `/var/lib/edgenetswitch/telemetry.log`. |
+| Service lifecycle | Two restarts produced new PIDs and restored healthy operation. A controlled stop returned exit status 0, released tracked descriptors and removed the control socket. |
+| Incremental build | **5,124 of 5,147 tasks** required no re-execution. The remaining 23 succeeded. This measures task reuse in the existing workspace. Independent bit-for-bit reproducibility remains unverified. |
+
+**Development image only.** The QEMU guest uses passwordless root serial login and runs the service as root. Validation covers simulation, with no production hardening, physical hardware deployment or hard real-time guarantees.
+
+### Native tests and earlier milestones
+
+- **Native Linux** — **22/22 CTest targets passed** at `75fbe05` on ARM64 Ubuntu 24.04 with GCC 13.3.0. Coverage includes queue pressure, shutdown, telemetry recovery, control admission, lifecycle accounting, replay, forwarding and descriptor ownership.
+- **v2.5 — Debian ARM64** — The [application deployment](docs/development/v2.5-arm64-qemu-systemd-integration.md) verified a non-root systemd service, native ARM64 compilation and guest-loopback UDP forwarding with independent receivers. Those receiver checks apply to the Debian setup.
+- **v2.0 — Runtime maturity** — The [v2.0 validation record](docs/development/v2.0-runtime-maturity.md#final-v20-validation) documents the earlier combined AddressSanitizer and UndefinedBehaviorSanitizer runs.
+
+### OpenEmbedded-Core contribution
+
+Building from a local checkout with `externalsrc` exposed a timestamp discovery failure when Git metadata changed during traversal. OpenEmbedded-Core accepted [`reproducible: exclude .git from youngest-file timestamp discovery`](https://git.openembedded.org/openembedded-core/commit/?id=75cfdaea00fd56d59cc121695e43d20873c12d4a) (`75cfdaea00fd`). The fix skips `.git` directories when deriving `SOURCE_DATE_EPOCH`. The pinned Yocto 6.0 revision still needs the [local patch step](docs/guides/yocto-qemu-quickstart.md#apply-the-oe-core-timestamp-fix-once).
+
+## Native Linux Development
+
+Clone on the host and initialize both submodules for testing.
+
+```bash
+git clone https://github.com/togunchan/EdgeNetSwitch.git
+cd EdgeNetSwitch
+git submodule update --init --recursive
+```
+
+On macOS, open the checkout in VS Code and select **Dev Containers: Reopen in Container** using the [Ubuntu configuration](.devcontainer/devcontainer.json). From the repository root on Linux, build and test with a C++20 compiler and CMake 3.21 or newer.
+
+```bash
+cmake -S . -B build -DBUILD_TESTING=ON
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+Start the foreground daemon with the supplied [configuration](config/edgenetswitch.json). Stop it with Ctrl+C after the demo.
+
+```bash
+./build/EdgeNetSwitchDaemon
+```
+
+## Quick Demo (No Hardware Required)
+
+| Logical Port | UDP Ingress | UDP Egress Peer |
+| --- | --- | --- |
+| Port 1 | `0.0.0.0:9001` | `127.0.0.1:9101` |
+| Port 2 | `0.0.0.0:9002` | `127.0.0.1:9102` |
+
+In a second terminal at the repository root on the same Linux system, send a broadcast with OpenBSD Netcat (`netcat-openbsd` on Ubuntu). Leave the daemon running in the first terminal.
+
+```bash
+./build/EdgeNetSwitchDaemon status
+printf 'id=1;src=00:11:22:33:44:55;dst=ff:ff:ff:ff:ff:ff;payload=Hello EdgeNetSwitch' \
+  | nc -u -w 1 127.0.0.1 9001
+./build/EdgeNetSwitchDaemon packet-stats:json
+./build/EdgeNetSwitchDaemon transport-stats
+./build/EdgeNetSwitchDaemon show:mac-table
+```
+
+Look for one additional processed packet, flood decision and successful send toward `127.0.0.1:9102`. Repeat the queries if the runtime snapshot has not refreshed yet. The [Debian UDP checks](docs/guides/arm64-qemu-quickstart.md#6-repeat-the-recorded-udp-tests) show how to observe the receiver and exercise known unicast.
+
+Inspect the active listeners, file descriptors and loaded configuration.
+
+```bash
+./build/EdgeNetSwitchDaemon ingress-stats:json
+./build/EdgeNetSwitchDaemon fd-status:json
+./build/EdgeNetSwitchDaemon show-config:json
+```
+
+For a synthetic learning sequence, run `./build/EdgeNetSwitchDaemon send-packet:learn`. This publishes through `MessagingBus` and bypasses UDP ingress. The [CLI reference](docs/reference/cli-commands.md) covers command syntax and JSON responses.
+
+For direct access to the control protocol without CLI log prefixes, send a request to the UNIX socket.
 
 ```bash
 echo "1.2|transport-stats" | nc -U /tmp/edgenetswitch.sock
@@ -123,127 +196,34 @@ echo "1.2|transport-stats:json" | nc -U /tmp/edgenetswitch.sock
 
 | Document | Purpose |
 | --- | --- |
+| [Yocto/QEMU Quickstart](docs/guides/yocto-qemu-quickstart.md) | Pinned sources, build configuration, packaging, image generation, QEMU boot, service checks and disk refresh. |
+| [v3.0 development notes](docs/development/v3.0-yocto-integration.md) | OE-Core correction, build results, package contents, guest validation and incremental rebuild evidence. |
 | [ARM64/QEMU Quickstart](docs/guides/arm64-qemu-quickstart.md) | Environment preparation, native ARM64 build, Debian/QEMU deployment, systemd, CLI, UDP, telemetry, and lifecycle checks. |
 | [v2.5 development journal](docs/development/v2.5-arm64-qemu-systemd-integration.md) | ARM64/QEMU/systemd engineering history, recorded validation, and limitations. |
 | [CLI reference](docs/reference/cli-commands.md) | Supported commands, syntax, response fields, and control-socket behavior. |
 | [v2.0 development record](docs/development/v2.0-runtime-maturity.md) | Lifecycle, telemetry, concurrency, accounting, observability, and graceful-degradation reasoning and validation history. |
 | [v2.0 release document](docs/releases/v2.0-runtime-maturity.md) | Runtime contracts, validated capabilities, and known boundaries at v2.0. |
+| [Linux container workflow](docs/development/linux-container-workflow.md) | Earlier Docker setup and native Linux development commands. |
 | [Runtime flow](docs/runtime/flow.md) | Daemon loop, `MessagingBus`, packet lifecycle, replay hooks, telemetry ticks, and signal-aware shutdown. |
 | [Epoll shutdown wakeup flow](docs/system/epoll-shutdown-wakeup-flow.md) | `epoll` / `eventfd` readiness-loop shutdown path. |
 | [v1.9.4 signal shutdown investigation](docs/investigations/v1.9.4-signal-runtime-investigation.md) | Signal-safe boundary, `SIGINT` / `SIGTERM` differentiation, and shutdown latency finding. |
 | [v1.9.7 kernel packet path visibility](docs/development/1.9.7-kernel-packet-path-visibility.md) | `recvmsg()`, ancillary metadata, kernel timestamps, receive-queue drops, socket buffers, truncation, MTU/fragmentation experiments, and bounded ingress under pressure. |
 | [v1.9.8 Linux packet path exploration](docs/development/v1.9.8-linux-packet-path-exploration.md) | AF_PACKET, UDP, TAP/TUN, Linux bridge forwarding, and RSS/RPS/RFS experiments. |
-| [Daemon and MessagingBus architecture](docs/architecture/daemon.md) | Daemon composition, event dispatch, and control-plane integration. |
+| [Daemon and MessagingBus architecture](docs/architecture/daemon.md) | Daemon design, synchronous event dispatch and subsystem ownership. |
 
 ## Tech Stack
 
-- C++20, CMake >= 3.21
-- Catch2 for unit coverage
-- nlohmann/json for configuration and control responses
-- POSIX UDP sockets and UNIX domain sockets
-- Linux `epoll` and `eventfd`
-- `std::thread`, `std::mutex`, `std::condition_variable`, atomics
-- Linux runtime; macOS host for editing, container development, and QEMU
+- C++20, CMake, Catch2 and nlohmann/json
+- Linux UDP and UNIX domain sockets, `epoll`, `eventfd`, threads, mutexes, condition variables and atomics
+- Yocto 6.0, OpenEmbedded-Core, BitBake, IPK, systemd and QEMU ARM64
 
-## Changelog
+## Project Status and Roadmap
 
-See [CHANGELOG.md](CHANGELOG.md) for the architectural milestone history and release-level engineering notes.
-
-## Current Status
-
-**v2.0 runtime maturity and v2.5 Debian ARM64/QEMU deployment validation are complete.** The runtime provides UDP-based switching simulation, bounded packet/telemetry queues, operational visibility/health, replay, and failure-injection coverage.
-
-Next: **v3.0 — Yocto integration and complete embedded Linux simulation**, including custom image generation and BitBake packaging. The current Debian deployment is the application-integration milestone.
-
-## Intended Audience
-
-This project is designed for engineers working on:
-
-- embedded systems
-- network runtimes
-- event-driven architectures
-- deterministic systems and observability
-
-## Getting Started
-
-### Development environment
-
-Build and test on Linux. On macOS, use the Ubuntu [Dev Container configuration](.devcontainer/devcontainer.json) with VS Code's **Dev Containers: Reopen in Container** command. The existing [Linux container workflow](docs/development/linux-container-workflow.md) explains dependencies, build, and test commands; it records the earlier Docker workflow.
-
-Clone on the host, then run the remaining commands from the repository root in Linux or the development container:
-
-```bash
-git clone https://github.com/togunchan/EdgeNetSwitch.git
-cd EdgeNetSwitch
-git submodule update --init --recursive
-```
-
-Build and verify (C++20 compiler and CMake >= 3.21):
-
-```bash
-cmake -S . -B build -DBUILD_TESTING=ON
-cmake --build build
-ctest --test-dir build --output-on-failure
-```
-
-Run the foreground daemon using the supplied `config/edgenetswitch.json`:
-
-```bash
-./build/EdgeNetSwitchDaemon
-```
-
-Stop with Ctrl+C (`SIGINT`); `SIGTERM` also requests controlled shutdown. In another terminal, the same executable accepts CLI commands through `/tmp/edgenetswitch.sock`; there is no separate `edgenetctl` target.
-
-The [final v2.0 validation record](docs/development/v2.0-runtime-maturity.md#final-v20-validation) reports **22/22** passing Linux CTest targets, including **22/22** under AddressSanitizer + UndefinedBehaviorSanitizer with `ASAN_OPTIONS=detect_leaks=1` and `UBSAN_OPTIONS=print_stacktrace=1`. These are recorded v2.0 results, not a new v2.5 test run.
-
-Coverage includes lifecycle/drain, telemetry recovery, control admission, accounting, queue pressure, health, replay, MAC learning/aging, multi-endpoint forwarding, descriptor ownership, and `epoll` / `eventfd`. These results validate the executed regressions, not every possible concurrency interleaving.
-
-### ARM64/QEMU deployment
-
-Follow the [ARM64/QEMU Quickstart](docs/guides/arm64-qemu-quickstart.md) for Apple Silicon host preparation, the native ARM64 Release build, Debian guest setup, deployment, systemd installation, and runtime validation.
-
-## Quick Demo (No Hardware Required)
-
-With the daemon running on Linux, the supplied [runtime configuration](config/edgenetswitch.json) maps two logical ports:
-
-| Logical Port | UDP Ingress | UDP Egress Peer |
-| --- | --- | --- |
-| Port 1 | `0.0.0.0:9001` | `127.0.0.1:9101` |
-| Port 2 | `0.0.0.0:9002` | `127.0.0.1:9102` |
-
-From another terminal on the same Linux system, query status and inject one broadcast using Netcat. These examples use the repository build; in the deployed QEMU guest, substitute `/opt/edgenetswitch/EdgeNetSwitchDaemon` for `./build/EdgeNetSwitchDaemon`:
-
-```bash
-./build/EdgeNetSwitchDaemon status
-printf 'id=1;src=00:11:22:33:44:55;dst=ff:ff:ff:ff:ff:ff;payload=Hello EdgeNetSwitch' \
-  | nc -u -w 1 127.0.0.1 9001
-./build/EdgeNetSwitchDaemon packet-stats:json
-./build/EdgeNetSwitchDaemon show:mac-table
-```
-
-The MAC addresses are fields in EdgeNetSwitch's textual UDP packet format. Port 1's broadcast is flooded to port 2's UDP peer at `127.0.0.1:9102`; this models switching decisions in user space rather than switching raw Ethernet frames. Counters are published asynchronously, so an immediate query may precede processing or snapshot refresh. The Quickstart's UDP validation section shows receiver setup and known-unicast checks.
-
-Additional inspection commands:
-
-```bash
-./build/EdgeNetSwitchDaemon ingress-stats:json
-./build/EdgeNetSwitchDaemon fd-status:json
-./build/EdgeNetSwitchDaemon show-config:json
-```
-
-For a synthetic learning sequence, use `./build/EdgeNetSwitchDaemon send-packet:learn`. It publishes through `MessagingBus` and exercises MAC learning and forwarding, while bypassing UDP ingress. The CLI reference lists the remaining inspection and injection commands.
+The [changelog](CHANGELOG.md) covers runtime development, Debian ARM64 deployment and v3.0 Yocto image integration. The custom kernel modules and device interfaces described in the [architecture overview](docs/architecture/overview.md) remain design goals outside this deployment.
 
 ## Contributing
 
-This project is primarily a systems architecture exploration.
-
-Contributions, experiments, and technical discussions are welcome.
-
-Open an issue for:
-
-- architecture ideas
-- runtime experiments
-- documentation improvements
+Contributions and technical discussions are welcome. Open an issue to propose an architecture change, share a runtime experiment or report a documentation gap.
 
 ## Contact
 

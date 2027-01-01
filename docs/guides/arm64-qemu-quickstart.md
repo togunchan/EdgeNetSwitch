@@ -43,7 +43,7 @@ docker info
 
 For an existing checkout, enter that checkout and run the submodule command instead of cloning again. Open this repository folder in VS Code, then run **Dev Containers: Reopen in Container** from the Command Palette. Wait for container creation and its package installation to complete.
 
-The existing [devcontainer configuration](../../.devcontainer/devcontainer.json) uses `ubuntu:24.04` and installs `build-essential`, `cmake`, `git`, `clangd` and `gdb`. It retains the repository's `NET_ADMIN`/`SYS_ADMIN` capabilities. No alternate Docker launch workflow is needed. The project requires C++20 and CMake >= 3.21; it does not declare an exact minimum GCC version. Both Catch2 and nlohmann_json submodules are required even with testing disabled.
+The existing [devcontainer configuration](../../.devcontainer/devcontainer.json) uses `ubuntu:24.04` and installs `build-essential`, `cmake`, `git`, `clangd` and `gdb`. It retains the repository's `NET_ADMIN`/`SYS_ADMIN` capabilities. No alternate Docker launch workflow is needed. The project requires C++20 and CMake >= 3.21; it does not declare an exact minimum GCC version. The v2.5 build required both submodules. With v3.0 CMake rules, `BUILD_TESTING=OFF` skips Catch2. The nlohmann_json submodule is still required.
 
 **VS Code container terminal — documented setup for the ELF inspection utility:**
 

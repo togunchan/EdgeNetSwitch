@@ -31,8 +31,36 @@ EdgeNetSwitch evolves in clear architectural phases:
 - `v1.9.8` explores the Linux packet path below the UDP socket boundary through AF_PACKET, TAP/TUN, Linux bridge, and receive-scaling experiments while keeping the production runtime architecture unchanged.
 - `v2.0` hardens lifecycle/shutdown, telemetry, synchronization, lifecycle accounting, and operational health, with failure/recovery regressions on the existing packet architecture.
 - `v2.5` validates native ARM64 compilation and Debian ARM64/QEMU deployment with systemd, real UDP forwarding, control access, and file telemetry.
+- `v3.0` integrates the runtime into a custom Yocto image and validates automatic service startup and operation on ARM64 QEMU.
 
-The system evolves from a deterministic simulation core into a correctness-driven runtime with explicit boundaries for concurrency, observability, and network behavior.
+The system evolves from a deterministic simulation core into an embedded Linux networking platform with explicit boundaries for concurrency, observability, and network behavior.
+
+## [v3.0] - Yocto Layer Integration
+
+### Added
+
+- Added the `meta-edgenetswitch` layer for Yocto 6.0 (Wrynose) with BitBake recipes for `edgenetswitch` and `edgenetswitch-image`. The image extends `core-image-minimal` with the application and `iproute2`.
+- Packaged `/usr/bin/EdgeNetSwitchDaemon`, `/etc/edgenetswitch/edgenetswitch.json`, and `edgenetswitch.service` in an IPK with a systemd preset for automatic startup. A `config` symlink in the service working directory, `/var/lib/edgenetswitch`, preserves relative configuration lookup.
+- Added the [Yocto/QEMU Quickstart](docs/guides/yocto-qemu-quickstart.md) covering build setup, image generation, boot, runtime checks, and disk refresh.
+
+### Changed
+
+- Made Catch2 conditional on `BUILD_TESTING` and added a CMake install rule using `GNUInstallDirs`. The application recipe builds in Release mode with tests and sanitizers disabled. The nlohmann_json submodule remains required.
+
+### Validated
+
+- Generated the ARM64 Linux kernel and compressed EXT4 root filesystem for `qemuarm64`. Verified the package contents and image manifest, then booted the image in QEMU.
+- Confirmed automatic systemd startup on both the initial boot and a second boot after poweroff. The `EdgeNetSwitchDaemon` CLI reported `RUNNING` and `HEALTHY` over the UNIX socket. Telemetry samples appeared in `/var/lib/edgenetswitch/telemetry.log`.
+- Sent one UDP datagram through QEMU port forwarding. The daemon reported one ingress event, one processed packet, one flood decision, and one successful transmission with no drops or send failures. Destination-peer reception was not independently verified.
+- Restarted the service twice and confirmed healthy operation with new PIDs. A controlled `SIGTERM` shutdown returned exit status 0, released all tracked descriptors, and removed the control socket.
+- Rebuilt the image incrementally. Of 5,147 tasks, 5,124 required no re-execution and the remaining 23 succeeded. Independent bit-for-bit reproducibility remains unverified.
+
+### Engineering Notes
+
+- The build uses `externalsrc` with a local checkout. OpenEmbedded-Core accepted [`reproducible: exclude .git from youngest-file timestamp discovery`](https://git.openembedded.org/openembedded-core/commit/?id=75cfdaea00fd56d59cc121695e43d20873c12d4a) to keep mutable Git metadata out of `SOURCE_DATE_EPOCH` discovery. The pinned Yocto 6.0 revision still requires the local correction.
+- The QEMU development image uses passwordless root serial login and runs the service as root. Production security hardening and custom kernel modules are outside this milestone.
+
+See the [v3.0 development notes](docs/development/v3.0-yocto-integration.md) for build and runtime evidence.
 
 ## [v2.5] - ARM64 / QEMU / systemd Integration
 
@@ -57,7 +85,7 @@ No release date is assigned here; Git tags and release publication status are ma
 
 - The unit defines `Restart=on-failure`; automatic crash recovery was not experimentally validated. Shutdown observations do not establish a time bound under every load or I/O condition, and buffered append/flush output does not establish `fsync()`-level or power-loss durability.
 - This milestone validates UDP-backed switching simulation with MAC fields in a textual packet format. TAP, AF_PACKET, Linux bridge experiments, and physical Ethernet forwarding were not integrated into this deployment.
-- The validated guest is Debian ARM64. Custom Yocto image generation, BitBake recipes, and complete Yocto deployment remain v3.0 work. A complete clean-machine Quickstart run remains unverified.
+- The validated guest is Debian ARM64. This milestone deferred custom Yocto image generation and BitBake integration to v3.0. A complete clean-machine Quickstart run remains unverified.
 
 See the [v2.5 development journal](docs/development/v2.5-arm64-qemu-systemd-integration.md)
 for experiment evidence and limits, and the [ARM64/QEMU Quickstart](docs/guides/arm64-qemu-quickstart.md)
