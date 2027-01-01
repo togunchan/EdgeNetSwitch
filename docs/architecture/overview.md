@@ -1,13 +1,11 @@
 # EdgeNetSwitch — Architecture Overview
 
 EdgeNetSwitch is a virtual embedded Linux device platform designed to simulate
-industrial edge hardware entirely inside QEMU. It provides a complete, modular,
-and hardware-independent development environment for:
+industrial edge hardware inside QEMU. The v3.0 deployment includes the following components.
 
 - Custom Linux OS images (Yocto-based)
-- Kernel modules and pseudo-device drivers
-- User-space daemons written in modern C++20
-- Networking and routing simulation
+- A C++20 user-space daemon managed by systemd
+- UDP-based switching simulation
 - Telemetry, logging, and system inspection tools
 
 The goal is to replicate the real-world engineering workflows used by industrial
@@ -57,7 +55,7 @@ This layered design ensures clean separation of concerns and modular extensibili
 
 - ARM64 virtual board (qemu-system-aarch64)
 - Custom Yocto image with meta-edgenetswitch layer
-- Bootloader → Kernel → Init → Systemd pipeline
+- Direct kernel boot with `runqemu` → systemd → `edgenetswitch.service`
 - Platform device definitions via device tree
 - Root filesystem structure and daemon deployment
 
@@ -67,13 +65,15 @@ This layer provides the fundamental operating system and hardware abstraction.
 
 ### 2. Kernel Layer
 
+The v3.0 daemon uses standard Linux socket interfaces. The following custom
+kernel components and interfaces are planned for driver development and
+hardware simulation.
+
 - Out-of-tree kernel modules
 - Pseudo-GPIO / dummy sensor drivers
 - Sysfs and procfs interfaces
 - Netlink or ioctl mechanisms for userspace interaction
 - Kernel log tracing and debugging tools
-
-This layer enables driver development and hardware simulation.
 
 ---
 
@@ -118,9 +118,8 @@ from the recorded ingress stream and the active deterministic policy.
 
 ### 5. Tooling & Testing
 
-- CLI tool: `edgenetctl`
-- QEMU automation scripts
-- Daemon deployment scripts
+- [CLI commands](../reference/cli-commands.md) through `EdgeNetSwitchDaemon`, the same executable that runs the daemon
+- QEMU automation and daemon deployment scripts (planned)
 - Integration tests
 - Replay outcome equivalence tests
 - Deterministic failure-replay tests
@@ -133,36 +132,21 @@ This layer improves usability, testing, and developer experience.
 
 ## High-Level Data Flow
 
-           +----------------------+
-           |      QEMU (ARM64)    |
-           |  - Kernel + Yocto    |
-           |  - Device Tree       |
-           +----------+-----------+
-                      |
-                      | syscalls / IO / netlink
-                      v
-            +----------------------+
-            |   Kernel Modules     |
-            |  (dummy gpio, etc.)  |
-            +----------+-----------+
-                      |
-                      | ioctl / netlink
-                      v
-            +----------------------+
-            |   User-Space Daemon  |
-            |  - Logger            |
-            |  - MessagingBus      |
-            |  - Switching Engine  |
-            |  - Telemetry Engine  |
-            |  - Replay Validation |
-            +----------+-----------+
-                      |
-                      | CLI / JSON config
-                      v
-            +----------------------+
-            |     Tooling Layer    |
-            |  edgenetctl, scripts |
-            +----------------------+
+```text
+ARM64 QEMU guest
+    Linux kernel + Yocto root filesystem
+        |
+        v
+    systemd (edgenetswitch.service)
+        |
+        v
+    EdgeNetSwitchDaemon  <---- UDP sockets ---->  Network peers
+        |       |
+        ^       +----> Telemetry and application logs
+        | UNIX domain socket (/tmp/edgenetswitch.sock)
+        v
+    EdgeNetSwitchDaemon status  (example CLI request)
+```
 
 ---
 
@@ -257,8 +241,7 @@ This workflow mirrors the processes used in real embedded Linux teams.
 
 ## Summary
 
-EdgeNetSwitch provides a complete end-to-end simulation environment for embedded
-Linux systems. By combining QEMU-based virtual hardware, a Yocto-built operating
-system, custom kernel modules, and a C++20 daemon with networking simulation,
-the platform enables deep understanding of real-world device development —
-without requiring any physical hardware.
+EdgeNetSwitch combines ARM64 QEMU virtual hardware, a Yocto-built Linux
+image, and a C++20 daemon for user-space switching simulation. The
+[Yocto/QEMU Quickstart](../guides/yocto-qemu-quickstart.md) covers image
+generation, boot, and runtime validation.

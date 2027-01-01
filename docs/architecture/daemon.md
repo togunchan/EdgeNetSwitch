@@ -4,9 +4,8 @@ The EdgeNetSwitch daemon is the central user-space component of the platform.
 It represents the runtime firmware logic of a virtual industrial edge device
 and is designed to closely mirror real-world embedded Linux systems.
 
-The daemon runs as a long-living process (systemd-managed in later stages) and
-coordinates all internal subsystems through a strict, event-driven architecture
-built around the **MessagingBus**.
+The daemon runs as a long-lived process managed by systemd in the Debian and
+Yocto deployments. It coordinates runtime events through the **MessagingBus**.
 
 This design prioritizes modularity, testability, and long-term maintainability.
 
@@ -46,11 +45,13 @@ These constraints keep the scope focused and realistic for a virtual platform.
 The daemon resides entirely in the **User-Space Daemon Layer** and interacts with
 other layers as follows:
 
-- Receives events and data from kernel modules (via netlink, ioctl, or sysfs)
+- Receives and transmits UDP datagrams through Linux sockets
 - Processes internal logic using modular subsystems
-- Exposes control and inspection interfaces to tooling (CLI, telemetry)
+- Handles CLI requests over a UNIX domain socket and exports telemetry
 
-The daemon never directly manipulates hardware and never bypasses the kernel.
+Running `EdgeNetSwitchDaemon` without arguments starts the daemon. With a
+command argument, it connects to the running daemon at `/tmp/edgenetswitch.sock`.
+Custom kernel module interfaces remain a future extension.
 
 ---
 
